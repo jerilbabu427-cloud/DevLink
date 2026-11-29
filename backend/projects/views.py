@@ -76,13 +76,26 @@ class ProjectListCreateAPIView(APIView):
 class ProjectDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get_object(self, pk):
+    def get_object(self):
+        from django.db.models import Q
+        from django.shortcuts import get_object_or_404
+
+        visible_projects = Project.objects.filter(
+            Q(owner=self.request.user) |
+            ~Q(status__in=[
+                Project.Status.DRAFT,
+                Project.Status.CANCELLED
+            ])
+        )
+
         return get_object_or_404(
-            Project.objects.select_related('owner').prefetch_related(
+            visible_projects
+            .select_related('owner')
+            .prefetch_related(
                 'requirements__role',
                 'requirements__required_skills'
             ),
-            pk=pk
+            pk=self.kwargs['pk']
         )
 
     # View project details

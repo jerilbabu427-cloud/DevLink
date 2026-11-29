@@ -4,7 +4,7 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
-from .models import Profile, Skill, OwnerProfile
+from .models import DeveloperRole, Profile, Skill, OwnerProfile
 from .serializers import (ProfileSerializer, SkillSerializer, DeveloperRoleSerializer, 
                           DeveloperDirectorySerializer, OwnerProfileSerializer)
 
@@ -247,3 +247,11 @@ class OwnerProfileAPIView(APIView):
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST
         )
+
+class RolesListAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        roles = DeveloperRole.objects.all().order_by('name')
+        serializer = DeveloperRoleSerializer(roles, many=True)
+        return Response(serializer.data)
