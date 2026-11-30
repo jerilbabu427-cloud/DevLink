@@ -76,3 +76,81 @@ class ProjectRequirement(models.Model):
                 name='unique_role_per_project'
             )
         ]
+
+
+class ProjectApplication(models.Model):
+
+    class Status(models.TextChoices):
+        PENDING = 'PENDING', 'Pending'
+        ACCEPTED = 'ACCEPTED', 'Accepted'
+        REJECTED = 'REJECTED', 'Rejected'
+        WITHDRAWN = 'WITHDRAWN', 'Withdrawn'
+
+    applicant = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='project_applications'
+    )
+
+    requirement = models.ForeignKey(
+        ProjectRequirement,
+        on_delete=models.CASCADE,
+        related_name='applications'
+    )
+
+    cover_letter = models.TextField(blank=True)
+
+    status = models.CharField(
+        max_length=20,
+        choices=Status.choices,
+        default=Status.PENDING
+    )
+
+    applied_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['applicant', 'requirement'],
+                name='unique_application_per_requirement'
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.applicant.username} - "
+            f"{self.requirement.role.name}"
+        )
+
+
+class TeamMember(models.Model):
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='team_memberships'
+    )
+
+    requirement = models.ForeignKey(
+        ProjectRequirement,
+        on_delete=models.CASCADE,
+        related_name='team_members'
+    )
+
+    joined_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=['user', 'requirement'],
+                name='unique_team_member_per_requirement'
+            )
+        ]
+
+    def __str__(self):
+        return (
+            f"{self.user.username} - "
+            f"{self.requirement.role.name}"
+        )
+

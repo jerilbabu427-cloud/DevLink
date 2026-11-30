@@ -2,8 +2,9 @@
 from django.db import transaction
 from rest_framework import serializers
 
-from .models import Project, ProjectRequirement
+from .models import Project, ProjectRequirement, ProjectApplication
 from profiles.models import Skill, DeveloperRole
+from profiles.serializers import DeveloperDirectorySerializer
 
 
 class ProjectRequirementCreateSerializer(serializers.ModelSerializer):
@@ -129,4 +130,66 @@ class ProjectUpdateSerializer(serializers.ModelSerializer):
             'description',
             'status',
             'deadline'
+        ]
+
+
+class ProjectApplicationCreateSerializer(serializers.ModelSerializer):
+
+    class Meta:
+        model = ProjectApplication
+        fields = ['cover_letter']
+
+
+class DeveloperApplicationSerializer(serializers.ModelSerializer):
+
+    project_id = serializers.IntegerField(
+        source='requirement.project.id',
+        read_only=True
+    )
+
+    project_title = serializers.CharField(
+        source='requirement.project.title',
+        read_only=True
+    )
+
+    role = serializers.CharField(
+        source='requirement.role.name',
+        read_only=True
+    )
+
+    class Meta:
+        model = ProjectApplication
+        fields = [
+            'id',
+            'project_id',
+            'project_title',
+            'role',
+            'cover_letter',
+            'status',
+            'applied_at',
+            'updated_at'
+        ]
+
+
+class OwnerApplicationSerializer(serializers.ModelSerializer):
+
+    developer = DeveloperDirectorySerializer(
+        source='applicant.profile',
+        read_only=True
+    )
+
+    role = serializers.CharField(
+        source='requirement.role.name',
+        read_only=True
+    )
+
+    class Meta:
+        model = ProjectApplication
+        fields = [
+            'id',
+            'developer',
+            'role',
+            'cover_letter',
+            'status',
+            'applied_at'
         ]
