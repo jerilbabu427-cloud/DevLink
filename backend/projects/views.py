@@ -5,7 +5,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from django.shortcuts import get_object_or_404
 from django.db import IntegrityError, transaction
-
+from .serializers import ProjectRecommendationSerializer
+from .matching import calculate_match_score
 
 from .models import Project,ProjectApplication, ProjectRequirement, TeamMember
 from profiles.models import OwnerProfile, Profile
@@ -23,25 +24,28 @@ class ProjectListCreateAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     # List projects
+    
     def get(self, request):
-        projects = Project.objects.select_related(
-            'owner'
+
+        projects = Project.objects.exclude(
+            status__in=[
+                Project.Status.DRAFT,
+                Project.Status.CANCELLED
+            ]
         ).prefetch_related(
             'requirements__role',
-            'requirements__required_skills'
-        ).exclude(
-            status__in=['DRAFT', 'CANCELLED']
-        ).order_by('-created_at')
+            'requirements__required_skills',
+            'requirements__team_members'
+        )
 
-        serializer = ProjectDetailSerializer(
+        serializer = ProjectRecommendationSerializer(
             projects,
-            many=True
+            many=True,
+            context={'request': request}
         )
 
-        return Response(
-            serializer.data,
-            status=status.HTTP_200_OK
-        )
+        return Response(serializer.data)
+
 
     # Create a project
     def post(self, request):
@@ -78,12 +82,14 @@ class ProjectListCreateAPIView(APIView):
         )
 
 
+
 class ProjectDetailAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
+    # Retrieve project while enforcing visibility rules
     def get_object(self):
+
         from django.db.models import Q
-        from django.shortcuts import get_object_or_404
 
         visible_projects = Project.objects.filter(
             Q(owner=self.request.user) |
@@ -98,15 +104,21 @@ class ProjectDetailAPIView(APIView):
             .select_related('owner')
             .prefetch_related(
                 'requirements__role',
-                'requirements__required_skills'
+                'requirements__required_skills',
+                'requirements__team_members'
             ),
             pk=self.kwargs['pk']
         )
 
-    # View project details
-    def get(self, request, pk):
+    # View project details with developer match percentage
+    def get(self, request, pk=None):
+
         project = self.get_object()
-        serializer = ProjectDetailSerializer(project)
+
+        serializer = ProjectRecommendationSerializer(
+            project,
+            context={'request': request}
+        )
 
         return Response(
             serializer.data,
@@ -115,11 +127,14 @@ class ProjectDetailAPIView(APIView):
 
     # Update project information
     def patch(self, request, pk):
+
         project = self.get_object()
 
         if project.owner != request.user:
             return Response(
-                {'message': 'You cannot update another user\'s project.'},
+                {
+                    'message': 'You cannot update another user\'s project.'
+                },
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -146,11 +161,14 @@ class ProjectDetailAPIView(APIView):
 
     # Delete project
     def delete(self, request, pk):
+
         project = self.get_object()
 
         if project.owner != request.user:
             return Response(
-                {'message': 'You cannot delete another user\'s project.'},
+                {
+                    'message': 'You cannot delete another user\'s project.'
+                },
                 status=status.HTTP_403_FORBIDDEN
             )
 
@@ -160,7 +178,6 @@ class ProjectDetailAPIView(APIView):
             {'message': 'Project deleted successfully.'},
             status=status.HTTP_200_OK
         )
-
 
 
 class ApplyToRequirementAPIView(APIView):
@@ -308,26 +325,73 @@ class WithdrawApplicationAPIView(APIView):
         )
 
 
+
 class ProjectApplicationsAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, project_id):
 
-        # Only the project owner can view its applicants
+        # Only the project owner can view applicants
         project = get_object_or_404(
             Project,
             pk=project_id,
             owner=request.user
         )
 
-        applications = ProjectApplication.objects.filter(
-            requirement__project=project
-        ).select_related(
-            'applicant',
-            'applicant__profile',
-            'requirement',
-            'requirement__role'
-        ).order_by('-applied_at')
+        # Retrieve applications and related profile data
+        applications = list(
+            ProjectApplication.objects.filter(
+                requirement__project=project
+            ).select_related(
+                'applicant',
+                'applicant__profile',
+                'requirement',
+                'requirement__role'
+            ).prefetch_related(
+                'applicant__profile__skills',
+                'applicant__profile__roles',
+                'requirement__required_skills'
+            ).order_by('-applied_at')
+        )
+
+        # Calculate each applicant's score for the exact role applied for
+        for application in applications:
+            application.match_result = calculate_match_score(
+                application.applicant.profile,
+                application.requirement
+            )
+
+        # Sort applicants by requirement and match score.
+        # Only pending applications receive a review rank.
+        applications.sort(
+            key=lambda app: (
+                app.requirement_id,
+                app.status != ProjectApplication.Status.PENDING,
+                -app.match_result['match_percentage']
+                if app.status == ProjectApplication.Status.PENDING
+                else 0
+            )
+        )
+
+        # Assign ranks separately for each project requirement
+        requirement_ranks = {}
+
+        for application in applications:
+
+            if application.status == ProjectApplication.Status.PENDING:
+
+                requirement_id = application.requirement_id
+
+                requirement_ranks[requirement_id] = (
+                    requirement_ranks.get(requirement_id, 0) + 1
+                )
+
+                application.match_rank = requirement_ranks[requirement_id]
+
+            else:
+                # Accepted, rejected and withdrawn applications
+                # remain visible but do not receive a pending rank.
+                application.match_rank = None
 
         serializer = OwnerApplicationSerializer(
             applications,
